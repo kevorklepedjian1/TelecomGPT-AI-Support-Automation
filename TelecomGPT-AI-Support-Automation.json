@@ -1,0 +1,1699 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📥 PHASE 1 – INGESTION ZONE\n\n**Flow:**\n1. WhatsApp OR Telegram sends message\n2. We extract phone, message, timestamp, channel\n3. Guard: reject non-text / verification traffic\n\n**WhatsApp Webhook Setup:**\n- Verify Token: `telecomgpt_verify_2025`\n- Subscribe to: `messages`\n- URL: `https://your-n8n.domain/webhook/whatsapp`\n\n**Telegram Webhook Setup:**\n- Set via: `https://api.telegram.org/bot{TOKEN}/setWebhook?url=https://your-n8n.domain/webhook/telegram`",
+        "height": 260,
+        "width": 420,
+        "color": 6
+      },
+      "id": "3482e2ac-0055-4c99-a947-0386cf802d0f",
+      "name": "📌 Ingestion Zone",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        288,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🧠 AI CLASSIFICATION ZONE\n\nOpenAI classifies the message into:\n- `billing` – Invoice, charges, payment\n- `technical` – Internet, outage, device\n- `sales` – New plan, upgrade\n- `angry_customer` – Frustration detected\n- `general` – Anything else\n\nAlso generates the first AI response + fetches last 5 messages for memory context.\n\n⚠️ If OpenAI fails → Error Handler fires.",
+        "height": 240,
+        "width": 360,
+        "color": 5
+      },
+      "id": "8bea01a8-7c3a-412c-a5ba-e73140c61b11",
+      "name": "📌 AI Classification Zone",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        976,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔀 ROUTING ZONE\n\nSwitch node routes based on `issue_type`:\n\n| Route | Handler |\n|---|---|\n| technical | Tech Support Flow |\n| billing | Billing Flow |\n| angry_customer | Escalation Alert |\n| sales | Sales Flow |\n| default | General Response |\n\n**Outage Detection** runs in parallel on technical issues.",
+        "height": 240,
+        "width": 340,
+        "color": 3
+      },
+      "id": "a4f5aa6b-84ba-41b2-8a93-a1d618934a7a",
+      "name": "📌 Routing Zone",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 💾 DATABASE + RESPONSE ZONE\n\nAfter routing:\n1. Save conversation to Supabase\n2. Create ticket if needed (technical/billing/angry)\n3. Check outage threshold (5+ same issues in 30min)\n4. Send WhatsApp OR Telegram reply back to customer\n\n**Supabase Tables Used:**\n- `conversations` – Every message logged\n- `tickets` – Auto-created for issues\n- `customers` – Phone upsert\n\n⚠️ DB failure → fallback to error response",
+        "height": 260,
+        "width": 380,
+        "color": 2
+      },
+      "id": "c3fe09f0-5e54-4a6d-af20-5cb3b26ad29e",
+      "name": "📌 DB & Response Zone",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2192,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ ERROR BOUNDARIES\n\nThis workflow has 3 error handlers:\n\n1. **OpenAI Failed** → Graceful fallback response, still saves & replies\n2. **DB Write Failed** → Logs error, still sends reply\n3. **WhatsApp/Telegram Send Failed** → Logs for retry queue\n\n**Error nodes are connected via n8n's built-in error output (red connector)**\n\nTo wire them: click the node → Settings → Add Error Output → connect to the ⚠️ error nodes",
+        "height": 332,
+        "width": 460
+      },
+      "id": "2017aee0-0719-4a00-a882-1da38e2e116c",
+      "name": "📌 Error Boundary Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🎫 TICKET LOGIC\n\nTickets auto-created when:\n- `issue_type` = **technical** ✅\n- `issue_type` = **billing** ✅  \n- `issue_type` = **angry_customer** ✅ (urgent)\n- `issue_type` = **sales** ❌\n- `issue_type` = **general** ❌\n\n**Priority Mapping:**\n- urgent = angry or no service\n- high = technical\n- medium = billing\n- low = general/sales",
+        "height": 240,
+        "width": 340,
+        "color": 3
+      },
+      "id": "c8c99319-df12-473a-98a2-badbe3edb2a5",
+      "name": "📌 Ticket Logic",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2672,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 📊 SUPABASE SCHEMA\n\nRun this SQL in Supabase:\n\n```sql\nCREATE TABLE customers (\n  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,\n  phone text UNIQUE NOT NULL,\n  name text,\n  channel text DEFAULT 'whatsapp',\n  last_seen timestamptz,\n  created_at timestamptz DEFAULT now()\n);\n\nCREATE TABLE conversations (\n  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,\n  customer_phone text,\n  customer_name text,\n  channel text,\n  message text,\n  ai_response text,\n  issue_type text,\n  sentiment text,\n  confidence float,\n  priority text,\n  handler text,\n  message_id text,\n  created_at timestamptz DEFAULT now()\n);\n\nCREATE TABLE tickets (\n  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,\n  customer_phone text,\n  status text DEFAULT 'open',\n  priority text,\n  category text,\n  issue_summary text,\n  original_message text,\n  assigned_to text,\n  sla_hours int,\n  resolved_at timestamptz,\n  created_at timestamptz DEFAULT now()\n);\n```",
+        "height": 840,
+        "width": 440,
+        "color": 6
+      },
+      "id": "7795047c-a35d-4b3d-8c3d-cc2cd4d1e63c",
+      "name": "📌 Supabase Schema SQL",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3248,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🚀 PHASE 2 FEATURES\n(Built into this workflow)\n\n- ✅ **Outage Detector** – Count same issue_type in 30min → bulk alert\n- ✅ **Conversation Memory** – Fetch last 5 messages as OpenAI context\n- ✅ **Telegram Channel** – Dual-channel support\n- ✅ **Human Escalation** – Telegram alert to team + urgent ticket\n- ✅ **SLA Cron Monitor** – Separate sub-workflow (see node)\n- ✅ **Sentiment-based routing** – angry_customer → immediate escalation",
+        "height": 240,
+        "width": 440,
+        "color": 5
+      },
+      "id": "55f78db1-e844-4179-8307-c4c36db5e05d",
+      "name": "📌 Phase 2 Features",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -192,
+        992
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "options": {}
+      },
+      "id": "2710bfcf-9ec2-4e8c-9b35-3d4b76512da3",
+      "name": "📲 WhatsApp Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        288,
+        720
+      ],
+      "webhookId": "telecomgpt-whatsapp-main"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram",
+        "options": {}
+      },
+      "id": "447b5242-5312-4e8b-b47d-3a1dae91fde5",
+      "name": "✈️ Telegram Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        288,
+        1008
+      ],
+      "webhookId": "telecomgpt-telegram-main"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// WHATSAPP MESSAGE EXTRACTOR\n// Parses the WhatsApp Cloud API payload format\n// ============================================================\n\nconst body = $input.first().json.body || $input.first().json;\n\n// Handle WhatsApp webhook verification (GET request)\nif ($input.first().json.query && $input.first().json.query['hub.mode']) {\n  const verifyToken = 'telecomgpt_verify_2025';\n  if ($input.first().json.query['hub.verify_token'] === verifyToken) {\n    return [{ json: { challenge: $input.first().json.query['hub.challenge'], isVerification: true } }];\n  }\n  throw new Error('Invalid verify token');\n}\n\n// Extract message data from WhatsApp payload\nconst entry = body?.entry?.[0];\nconst changes = entry?.changes?.[0];\nconst value = changes?.value;\nconst messageObj = value?.messages?.[0];\nconst contactObj = value?.contacts?.[0];\n\n// Validate that this is a real message event\nif (!messageObj || messageObj.type !== 'text') {\n  return [{ json: { skip: true, reason: 'Not a text message or no message found' } }];\n}\n\nconst customerPhone = messageObj.from;\nconst messageText = messageObj.text?.body || '';\nconst messageId = messageObj.id;\nconst timestamp = new Date(parseInt(messageObj.timestamp) * 1000).toISOString();\nconst customerName = contactObj?.profile?.name || 'Unknown Customer';\nconst wabaId = value?.metadata?.phone_number_id;\n\nif (!customerPhone || !messageText) {\n  return [{ json: { skip: true, reason: 'Missing phone or message text' } }];\n}\n\nreturn [{\n  json: {\n    customerPhone,\n    customerName,\n    messageText,\n    messageId,\n    timestamp,\n    wabaId,\n    channel: 'whatsapp',\n    rawBody: body\n  }\n}];"
+      },
+      "id": "0d537c73-3964-4737-95db-dda54b926548",
+      "name": "🔍 Extract WhatsApp Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// TELEGRAM MESSAGE EXTRACTOR\n// Parses the Telegram Bot API webhook payload\n// ============================================================\n\nconst body = $input.first().json.body || $input.first().json;\n\nconst message = body?.message || body?.edited_message;\n\nif (!message || !message.text) {\n  return [{ json: { skip: true, reason: 'Not a text message or no message found' } }];\n}\n\nconst customerPhone = String(message.from?.id || ''); // Telegram uses user ID as identifier\nconst customerName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || 'Unknown Customer';\nconst messageText = message.text || '';\nconst messageId = String(message.message_id);\nconst timestamp = new Date((message.date || Date.now() / 1000) * 1000).toISOString();\nconst chatId = String(message.chat?.id || '');\n\nif (!customerPhone || !messageText) {\n  return [{ json: { skip: true, reason: 'Missing user ID or message text' } }];\n}\n\nreturn [{\n  json: {\n    customerPhone,\n    customerName,\n    messageText,\n    messageId,\n    timestamp,\n    chatId,\n    channel: 'telegram',\n    rawBody: body\n  }\n}];"
+      },
+      "id": "d6f9a9e3-cf25-466c-9ecb-32de033b3ce1",
+      "name": "🔍 Extract Telegram Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "skip-check-wa",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "485f5651-e99e-4cbd-a01e-b9a95502a31f",
+      "name": "🛡️ Guard: Valid WhatsApp?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        736,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "skip-check-tg",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "63150736-fda8-4765-b713-621eff9cf548",
+      "name": "🛡️ Guard: Valid Telegram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        736,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "OK",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b30b6248-bf13-4f19-bbab-725fb7aa1474",
+      "name": "⏭️ Skip WA – Return 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "OK",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "2cec781a-5647-4462-a730-6b29a3bc3a3c",
+      "name": "⏭️ Skip TG – Return 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        1056
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "adee3153-8810-4343-913b-e80ce97974a4",
+      "name": "🔗 Merge Channels",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        960,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "conversations",
+        "limit": 5,
+        "filterType": "string",
+        "filterString": "customer_phone=eq.{{ $json.customerPhone }}&order=created_at.desc"
+      },
+      "id": "ce059ad0-09cc-4a5b-a557-c39b16822c6a",
+      "name": "📚 Fetch Conversation History",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1184,
+        864
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// BUILD MEMORY CONTEXT\n// Formats last N conversations into OpenAI message history\n// ============================================================\n\nconst currentData = $('🔗 Merge Channels').first().json;\nconst historyItems = $input.all();\n\n// Build conversation history string for context\nlet historyContext = '';\nif (historyItems && historyItems.length > 0) {\n  const validHistory = historyItems\n    .filter(item => item.json && item.json.message)\n    .reverse(); // chronological order\n  \n  if (validHistory.length > 0) {\n    historyContext = '\\n\\n--- CONVERSATION HISTORY (last ' + validHistory.length + ' messages) ---\\n';\n    validHistory.forEach(item => {\n      const h = item.json;\n      historyContext += `[${h.created_at}] Customer: ${h.message}\\n`;\n      historyContext += `[${h.created_at}] Agent: ${h.ai_response}\\n\\n`;\n    });\n    historyContext += '--- END HISTORY ---\\n';\n  }\n}\n\nreturn [{\n  json: {\n    ...currentData,\n    historyContext,\n    hasHistory: historyContext.length > 0\n  }\n}];"
+      },
+      "id": "2821063a-2150-47d8-bbd8-767fea2911e7",
+      "name": "🧠 Build Memory Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.4",
+          "mode": "id"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are TelecomGPT, a professional AI customer support agent for a telecommunications company.\n\nYour job is to:\n1. Classify the customer's issue into exactly ONE of these categories:\n   - billing (invoice questions, payment issues, charges, refunds)\n   - technical (internet not working, slow speed, outage, device issues, connectivity)\n   - sales (new plans, upgrades, promotions, pricing)\n   - angry_customer (frustrated, angry, threatening to leave, using caps or exclamation marks excessively)\n   - general (account info, coverage, hours, other)\n\n2. Detect sentiment: positive, neutral, negative, very_negative\n\n3. Generate a professional, empathetic response (2-3 sentences max) that:\n   - Acknowledges their issue\n   - Gives a helpful first step or reassurance\n   - Ends with offering more help\n   - References prior conversation context if available\n\n4. Determine if a ticket should be created: true for technical and billing issues, false for general/sales\n\n5. Set priority: urgent (angry or no service), high (technical), medium (billing), low (general/sales)\n\n6. Set confidence between 0.0 and 1.0\n\nRESPOND ONLY IN THIS EXACT JSON FORMAT (no markdown, no explanation):\n{\n  \"issue_type\": \"technical\",\n  \"sentiment\": \"negative\",\n  \"confidence\": 0.95,\n  \"create_ticket\": true,\n  \"priority\": \"high\",\n  \"ai_response\": \"I'm sorry to hear your internet isn't working. Let me help you troubleshoot — can you tell me if your router lights are on or off? I'm here to get this resolved for you as quickly as possible.\",\n  \"summary\": \"Customer reporting internet connectivity issue\"\n}",
+              "role": "system"
+            },
+            {
+              "content": "=Customer Name: {{ $json.customerName }}\nCustomer Phone: {{ $json.customerPhone }}\nChannel: {{ $json.channel }}\nMessage: {{ $json.messageText }}\nTimestamp: {{ $json.timestamp }}\n{{ $json.historyContext }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 500,
+          "temperature": 0.3
+        }
+      },
+      "id": "52c79cd2-2e46-4341-a896-125fa9e45974",
+      "name": "🧠 OpenAI – Classify & Respond",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.3,
+      "position": [
+        1632,
+        864
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "M5ZEubNHgVoBqs8s",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// PARSE AI RESPONSE\n// Safely parse the JSON returned by OpenAI\n// ============================================================\n\nconst item = $input.first().json;\nconst rawContent = item.message?.content || item.choices?.[0]?.message?.content || '';\n\nlet aiData;\ntry {\n  const cleaned = rawContent.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  aiData = JSON.parse(cleaned);\n} catch (e) {\n  aiData = {\n    issue_type: 'general',\n    sentiment: 'neutral',\n    confidence: 0.5,\n    create_ticket: false,\n    priority: 'low',\n    ai_response: \"Thank you for reaching out! I'm here to help. Could you please provide more details about your inquiry so I can assist you better?\",\n    summary: 'Could not parse customer message'\n  };\n}\n\n// Merge with original message data\nconst previousData = $('🧠 Build Memory Context').first().json;\n\nreturn [{\n  json: {\n    ...previousData,\n    issue_type: aiData.issue_type || 'general',\n    sentiment: aiData.sentiment || 'neutral',\n    confidence: aiData.confidence || 0.5,\n    create_ticket: aiData.create_ticket || false,\n    priority: aiData.priority || 'low',\n    ai_response: aiData.ai_response || 'Thank you for contacting us. How can I help?',\n    summary: aiData.summary || previousData.messageText.substring(0, 100),\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "7056d3fd-5237-46e9-b51c-58d82d08ef11",
+      "name": "⚙️ Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.issue_type }}",
+                    "rightValue": "technical",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "technical"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.issue_type }}",
+                    "rightValue": "billing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "billing"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.issue_type }}",
+                    "rightValue": "angry_customer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "angry_customer"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.issue_type }}",
+                    "rightValue": "sales",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sales"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "2e8c0dd6-6588-4352-9f94-f9092dba5892",
+      "name": "🔀 Route by Issue Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        2208,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// TECHNICAL SUPPORT HANDLER\n// Enriches data for technical issues + prepares ticket\n// ============================================================\n\nconst item = $input.first().json;\n\nconst troubleshootingSteps = [\n  \"Restart your router by unplugging for 30 seconds\",\n  \"Check all cable connections are secure\",\n  \"Try connecting a different device\",\n  \"Check our outage map at status.telecom.com\"\n];\n\nreturn [{\n  json: {\n    ...item,\n    handler: 'technical',\n    ticket_category: 'TECH_SUPPORT',\n    troubleshooting_steps: troubleshootingSteps,\n    sla_hours: item.priority === 'urgent' ? 2 : 4,\n    escalate_if_unresolved: true,\n    run_outage_check: true\n  }\n}];"
+      },
+      "id": "3524c1af-34e9-480b-977f-771b216af7b9",
+      "name": "🔧 Technical Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// BILLING HANDLER\n// Enriches data for billing/payment issues\n// ============================================================\n\nconst item = $input.first().json;\n\nreturn [{\n  json: {\n    ...item,\n    handler: 'billing',\n    ticket_category: 'BILLING_INQUIRY',\n    sla_hours: 24,\n    escalate_if_unresolved: false,\n    run_outage_check: false,\n    billing_portal_url: 'https://billing.telecom.com'\n  }\n}];"
+      },
+      "id": "f7092d85-f0cb-44ef-be4b-9780613992d1",
+      "name": "💰 Billing Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// ANGRY CUSTOMER HANDLER\n// Flags for immediate human escalation\n// ============================================================\n\nconst item = $input.first().json;\n\nreturn [{\n  json: {\n    ...item,\n    handler: 'angry_customer',\n    ticket_category: 'ESCALATION_REQUIRED',\n    create_ticket: true,\n    priority: 'urgent',\n    sla_hours: 1,\n    run_outage_check: false,\n    escalate_immediately: true,\n    alert_team: true,\n    ai_response: \"I sincerely apologize for the frustration you're experiencing. I'm immediately escalating your case to our senior support team who will contact you within the hour. Your satisfaction is our top priority.\"\n  }\n}];"
+      },
+      "id": "5b47913c-3e2d-4eed-ac29-f73f7ec373cf",
+      "name": "😡 Angry Customer Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// SALES & GENERAL HANDLER\n// Handles sales inquiries and general questions\n// ============================================================\n\nconst item = $input.first().json;\n\nreturn [{\n  json: {\n    ...item,\n    handler: item.issue_type === 'sales' ? 'sales' : 'general',\n    ticket_category: item.issue_type === 'sales' ? 'SALES_INQUIRY' : 'GENERAL_INQUIRY',\n    create_ticket: false,\n    sla_hours: 48,\n    run_outage_check: false\n  }\n}];"
+      },
+      "id": "6159d7f7-6ead-4235-9342-7d7ff82ed878",
+      "name": "💬 Sales / General Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "704eefa6-0786-48d7-9585-cb27ecfeb71b",
+      "name": "🔗 Merge All Routes",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2656,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "outage-check",
+              "leftValue": "={{ $json.run_outage_check }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b7a22609-a82f-496e-a5af-f3d0448bddaa",
+      "name": "📡 Should Check Outage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "conversations",
+        "limit": 100,
+        "filterType": "string",
+        "filterString": "issue_type=eq.technical&created_at=gte.{{ new Date(Date.now() - 30*60*1000).toISOString() }}"
+      },
+      "id": "8056aee4-2923-40d2-94c4-7ceb81b29bd2",
+      "name": "📡 Count Recent Technical Issues",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3104,
+        600
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// OUTAGE THRESHOLD DETECTOR\n// If 5+ technical issues in last 30min → trigger outage alert\n// ============================================================\n\nconst items = $input.all();\nconst count = items.filter(i => i.json && i.json.issue_type === 'technical').length;\nconst currentData = $('🔗 Merge All Routes').first().json;\n\nconst OUTAGE_THRESHOLD = 5;\nconst isOutage = count >= OUTAGE_THRESHOLD;\n\nreturn [{\n  json: {\n    ...currentData,\n    outage_detected: isOutage,\n    recent_technical_count: count,\n    outage_threshold: OUTAGE_THRESHOLD\n  }\n}];"
+      },
+      "id": "56345b03-540a-40e4-87c0-ad9974423578",
+      "name": "📡 Outage Threshold Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3328,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "outage-detected",
+              "leftValue": "={{ $json.outage_detected }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ac4f84cd-0e96-4c22-ba66-414874b184fb",
+      "name": "🔥 Is Outage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3552,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=🚨 *NETWORK OUTAGE DETECTED*\n\n📊 *{{ $json.recent_technical_count }}* technical issues reported in the last 30 minutes — above threshold of {{ $json.outage_threshold }}.\n\n⚠️ This may indicate a widespread network outage.\n\n*Recommended Actions:*\n1. Check NOC dashboard immediately\n2. Prepare bulk SMS/notification to affected customers\n3. Update status page at status.telecom.com\n4. Alert engineering team\n\n🕐 Detected at: {{ new Date().toISOString() }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "c904710b-ea66-409d-84d1-e5da573aa7e7",
+      "name": "🚨 Telegram – Outage Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [
+        3776,
+        528
+      ],
+      "webhookId": "077d2a51-b966-4df5-b2b4-3149303681d9",
+      "credentials": {
+        "telegramApi": {
+          "id": "CoGescu1WMNGet6N",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "c814d705-3756-4fee-b85d-d93e66f5e3fc",
+      "name": "🔗 Merge Outage Paths",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        4000,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert"
+      },
+      "id": "4db0c4a3-872e-421f-a6c0-40c24801ad13",
+      "name": "💾 Supabase – Upsert Customer",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        4224,
+        672
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "conversations"
+      },
+      "id": "74c4e95a-8022-4791-89f2-3d4f9ce56124",
+      "name": "💾 Supabase – Save Conversation",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        4448,
+        600
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "ticket-check",
+              "leftValue": "={{ $json.create_ticket }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c423850b-8c87-4534-8714-2ef6375489f7",
+      "name": "🎫 Should Create Ticket?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4672,
+        552
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "tickets"
+      },
+      "id": "26080b19-cfea-4c3e-b2f5-99807677a624",
+      "name": "🎫 Supabase – Create Ticket",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        4896,
+        480
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "escalate-check",
+              "leftValue": "={{ $json.alert_team }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1bad855a-c388-4715-a0be-183181e18a79",
+      "name": "🚨 Should Escalate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        5120,
+        552
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=🚨 *URGENT ESCALATION REQUIRED*\n\n*Customer:* {{ $json.customerName }}\n*Phone:* {{ $json.customerPhone }}\n*Channel:* {{ ($json.channel || 'whatsapp').toUpperCase() }}\n*Issue:* {{ ($json.issue_type || '').toUpperCase() }}\n*Priority:* {{ ($json.priority || '').toUpperCase() }}\n*Sentiment:* {{ $json.sentiment }}\n\n*Message:*\n_{{ $json.messageText }}_\n\n*Summary:* {{ $json.summary }}\n\n⏰ SLA: {{ $json.sla_hours }} hour(s)\n🕐 Time: {{ $json.timestamp }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "b3d790c3-8f35-4b04-9075-bdf3cd90ab27",
+      "name": "📣 Telegram – Escalation Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [
+        5344,
+        480
+      ],
+      "webhookId": "9db0baab-978b-422d-925a-e44ac0d2f66a",
+      "credentials": {
+        "telegramApi": {
+          "id": "CoGescu1WMNGet6N",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "25d91c9b-3415-461d-badd-f2dab3e16fbd",
+      "name": "🔗 Merge Pre-Send",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        5568,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "whatsapp"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "telegram"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "a4bdaac1-1190-4adb-b653-e30d84afca12",
+      "name": "📤 Route by Send Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        5792,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $json.wabaId || 'YOUR_WABA_PHONE_NUMBER_ID' }}",
+        "recipientPhoneNumber": "={{ $json.customerPhone }}",
+        "textBody": "={{ $json.ai_response }}",
+        "additionalFields": {}
+      },
+      "id": "094554d0-9e68-4cba-805d-1cc9142bce07",
+      "name": "📲 WhatsApp – Send Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        6016,
+        528
+      ],
+      "webhookId": "cf9c4431-89be-4809-86e8-9da6863df1f8",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "ghx31eKN2dDF7sce",
+          "name": "WhatsApp account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.ai_response }}",
+        "additionalFields": {}
+      },
+      "id": "3a8af5a5-cb92-401d-a9eb-0847b51a3422",
+      "name": "✈️ Telegram – Send Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [
+        6016,
+        816
+      ],
+      "webhookId": "11ab15c7-edad-415e-88f3-b6d935aee717",
+      "credentials": {
+        "telegramApi": {
+          "id": "CoGescu1WMNGet6N",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "0032ef2b-0dfa-4bf5-b097-15f3ac5cc74f",
+      "name": "🔗 Merge Send Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        6240,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "OK",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "3b572379-fd68-4068-8568-dec71f1447c7",
+      "name": "✅ Webhook ACK 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        6464,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// OPENAI ERROR HANDLER\n// Fires when OpenAI classification fails\n// ============================================================\n\nconst error = $input.first();\nconst originalData = $('🧠 Build Memory Context').first()?.json || {};\n\nconsole.error('[TelecomGPT] OpenAI Error:', JSON.stringify(error.json));\n\nreturn [{\n  json: {\n    ...originalData,\n    issue_type: 'general',\n    sentiment: 'neutral',\n    confidence: 0,\n    create_ticket: false,\n    priority: 'low',\n    handler: 'fallback',\n    run_outage_check: false,\n    alert_team: false,\n    ai_response: \"Thank you for contacting TelecomGPT support! I'm currently experiencing a brief technical issue but I've logged your message. A support agent will follow up with you shortly.\",\n    summary: 'AI classification failed – manual review required',\n    error: true,\n    error_message: error.json?.message || 'Unknown OpenAI error',\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "01e27c98-60b7-4a0e-9635-2174f1d235cd",
+      "name": "⚠️ Error: OpenAI Failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// DATABASE ERROR HANDLER\n// Fires when Supabase write fails\n// We still want to send the reply even if DB fails\n// ============================================================\n\nconst error = $input.first();\nconsole.error('[TelecomGPT] Database Error:', JSON.stringify(error.json));\n\nconst upstream = $('⚙️ Parse AI Response').first()?.json || \n                  $('🔗 Merge All Routes').first()?.json || {};\n\nreturn [{\n  json: {\n    ...upstream,\n    db_error: true,\n    alert_team: false,\n    run_outage_check: false,\n    db_error_message: error.json?.message || 'Database write failed',\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "a09d8898-b558-4a20-9606-e7cf1fd30f20",
+      "name": "⚠️ Error: DB Write Failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4672,
+        792
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// SEND ERROR HANDLER\n// Fires when WhatsApp or Telegram message delivery fails\n// ============================================================\n\nconst error = $input.first();\nconsole.error('[TelecomGPT] Message Send Error:', JSON.stringify(error.json));\n\nreturn [{\n  json: {\n    failed_delivery: true,\n    channel: $input.first().json?.channel || 'unknown',\n    error_message: error.json?.message || 'Message delivery failed',\n    retry_after: new Date(Date.now() + 60000).toISOString(),\n    original_data: $input.first().json\n  }\n}];"
+      },
+      "id": "a316f6b8-6e35-4b4d-9a6f-2ec9dd6dfba6",
+      "name": "⚠️ Error: Message Send Failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6240,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "f27068ec-223a-4274-b3c9-177c4e5593ed",
+      "name": "⏰ SLA Monitor – Every 1hr",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        288,
+        1376
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "tickets",
+        "filterType": "string",
+        "filterString": "status=eq.open"
+      },
+      "id": "3a2694ba-8e41-4c94-910f-3d6df77067dd",
+      "name": "🎫 Fetch Open Tickets",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        512,
+        1376
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "0N1gvEAl6ZN20m4j",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// SLA BREACH DETECTOR\n// Check which open tickets have exceeded their SLA window\n// ============================================================\n\nconst items = $input.all();\nconst now = Date.now();\nconst breachedTickets = [];\n\nfor (const item of items) {\n  const ticket = item.json;\n  if (!ticket || !ticket.created_at || !ticket.sla_hours) continue;\n\n  const createdAt = new Date(ticket.created_at).getTime();\n  const slaMs = ticket.sla_hours * 60 * 60 * 1000;\n  const deadline = createdAt + slaMs;\n\n  if (now > deadline) {\n    const overdueHours = Math.round((now - deadline) / (1000 * 60 * 60));\n    breachedTickets.push({\n      ...ticket,\n      overdue_hours: overdueHours,\n      deadline: new Date(deadline).toISOString()\n    });\n  }\n}\n\nif (breachedTickets.length === 0) {\n  return [{ json: { no_breaches: true, checked_at: new Date().toISOString() } }];\n}\n\nreturn breachedTickets.map(t => ({ json: t }));"
+      },
+      "id": "6097d517-c840-440d-a9ee-1d71071ae57b",
+      "name": "⏰ Detect SLA Breaches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        1376
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "breach-exists",
+              "leftValue": "={{ $json.no_breaches }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "564aa0f5-fce4-477a-8111-8d935e350410",
+      "name": "🔍 Any SLA Breaches?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        960,
+        1376
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=⏰ *SLA BREACH ALERT*\n\n*Ticket ID:* {{ $json.id }}\n*Customer:* {{ $json.customer_phone }}\n*Category:* {{ $json.category }}\n*Priority:* {{ ($json.priority || '').toUpperCase() }}\n*Overdue by:* {{ $json.overdue_hours }} hour(s)\n*SLA Deadline:* {{ $json.deadline }}\n\n*Issue Summary:*\n_{{ $json.issue_summary }}_\n\n⚠️ Please assign and resolve this ticket immediately.",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "adbc8f73-9a8e-4fa1-b662-127e3510c808",
+      "name": "📣 Telegram – SLA Breach Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [
+        1184,
+        1376
+      ],
+      "webhookId": "70f55da9-d4da-4288-b70d-1901d43219c7",
+      "credentials": {
+        "telegramApi": {
+          "id": "CoGescu1WMNGet6N",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "📲 WhatsApp Webhook": {
+      "main": [
+        [
+          {
+            "node": "🔍 Extract WhatsApp Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✈️ Telegram Webhook": {
+      "main": [
+        [
+          {
+            "node": "🔍 Extract Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Extract WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "🛡️ Guard: Valid WhatsApp?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Extract Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "🛡️ Guard: Valid Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🛡️ Guard: Valid WhatsApp?": {
+      "main": [
+        [
+          {
+            "node": "⏭️ Skip WA – Return 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🔗 Merge Channels",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🛡️ Guard: Valid Telegram?": {
+      "main": [
+        [
+          {
+            "node": "⏭️ Skip TG – Return 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🔗 Merge Channels",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "🔗 Merge Channels": {
+      "main": [
+        [
+          {
+            "node": "📚 Fetch Conversation History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📚 Fetch Conversation History": {
+      "main": [
+        [
+          {
+            "node": "🧠 Build Memory Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 Build Memory Context": {
+      "main": [
+        [
+          {
+            "node": "🧠 OpenAI – Classify & Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 OpenAI – Classify & Respond": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Parse AI Response",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "⚠️ Error: OpenAI Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "🔀 Route by Issue Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Route by Issue Type": {
+      "main": [
+        [
+          {
+            "node": "🔧 Technical Handler",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "💰 Billing Handler",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "😡 Angry Customer Handler",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "💬 Sales / General Handler",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "💬 Sales / General Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔧 Technical Handler": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge All Routes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💰 Billing Handler": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge All Routes",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "🔗 Merge All Routes": {
+      "main": [
+        [
+          {
+            "node": "📡 Should Check Outage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📡 Should Check Outage?": {
+      "main": [
+        [
+          {
+            "node": "📡 Count Recent Technical Issues",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🔗 Merge Outage Paths",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "📡 Count Recent Technical Issues": {
+      "main": [
+        [
+          {
+            "node": "📡 Outage Threshold Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📡 Outage Threshold Check": {
+      "main": [
+        [
+          {
+            "node": "🔥 Is Outage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔥 Is Outage?": {
+      "main": [
+        [
+          {
+            "node": "🚨 Telegram – Outage Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🔗 Merge Outage Paths",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚨 Telegram – Outage Alert": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Outage Paths",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 Merge Outage Paths": {
+      "main": [
+        [
+          {
+            "node": "💾 Supabase – Upsert Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💾 Supabase – Upsert Customer": {
+      "main": [
+        [
+          {
+            "node": "💾 Supabase – Save Conversation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "⚠️ Error: DB Write Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💾 Supabase – Save Conversation": {
+      "main": [
+        [
+          {
+            "node": "🎫 Should Create Ticket?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "⚠️ Error: DB Write Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Should Create Ticket?": {
+      "main": [
+        [
+          {
+            "node": "🎫 Supabase – Create Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🚨 Should Escalate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Supabase – Create Ticket": {
+      "main": [
+        [
+          {
+            "node": "🚨 Should Escalate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚨 Should Escalate?": {
+      "main": [
+        [
+          {
+            "node": "📣 Telegram – Escalation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🔗 Merge Pre-Send",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "📣 Telegram – Escalation Alert": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Pre-Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 Merge Pre-Send": {
+      "main": [
+        [
+          {
+            "node": "📤 Route by Send Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📤 Route by Send Channel": {
+      "main": [
+        [
+          {
+            "node": "📲 WhatsApp – Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "✈️ Telegram – Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "📲 WhatsApp – Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📲 WhatsApp – Send Reply": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Send Results",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "⚠️ Error: Message Send Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✈️ Telegram – Send Reply": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Send Results",
+            "type": "main",
+            "index": 1
+          },
+          {
+            "node": "⚠️ Error: Message Send Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 Merge Send Results": {
+      "main": [
+        [
+          {
+            "node": "✅ Webhook ACK 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚠️ Error: OpenAI Failed": {
+      "main": [
+        [
+          {
+            "node": "🔀 Route by Issue Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚠️ Error: DB Write Failed": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Pre-Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⏰ SLA Monitor – Every 1hr": {
+      "main": [
+        [
+          {
+            "node": "🎫 Fetch Open Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Fetch Open Tickets": {
+      "main": [
+        [
+          {
+            "node": "⏰ Detect SLA Breaches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⏰ Detect SLA Breaches": {
+      "main": [
+        [
+          {
+            "node": "🔍 Any SLA Breaches?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Any SLA Breaches?": {
+      "main": [
+        [
+          {
+            "node": "📣 Telegram – SLA Breach Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "688054d3e73aed8f528cd46a68c9cd61fe7208c04099904e63796572ffa16833"
+  }
+}
